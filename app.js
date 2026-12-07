@@ -1,8 +1,6 @@
-// 進能服策略層級知識庫前端邏輯
-// 資安架構：純前端僅使用公開 anon key；所有簡報內容與團隊備忘皆透過 Supabase Edge Function 驗證 portal_members / skh_ 60天金鑰後回傳
+// 進能服策略層級知識庫前端邏輯（免登入直接閱讀模式 · 串接 Supabase Edge Function）
 
 const SUPABASE_URL = "https://cowljafosekwvxithwjd.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNvd2xqYWZvc2Vrd3Z4aXRod2pkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NTYzODcsImV4cCI6MjA5NDIzMjM4N30.c8YXP7EXDeTOw-mJEmnYZ_DJeZv6Qt6HVDzEf8J2K_I";
 const API_URL = `${SUPABASE_URL}/functions/v1/strategy-knowledge-hub`;
 
 const HOT_KEYWORDS = [
@@ -16,29 +14,10 @@ const NOTE_LABELS = {
   question: "待討論問題",
 };
 
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: { persistSession: true, autoRefreshToken: true },
-});
-
-const gate = document.getElementById("gate");
-const appEl = document.getElementById("app");
 const screen = document.getElementById("screen");
 const nav = document.getElementById("nav");
-const tabAccount = document.getElementById("tab-account");
-const tabKey = document.getElementById("tab-key");
-const loginAccountForm = document.getElementById("login-account");
-const loginKeyForm = document.getElementById("login-key");
-const loginMessage = document.getElementById("login-message");
-const validityEl = document.getElementById("validity");
-const expiryAlert = document.getElementById("expiry-alert");
-const expiryAlertText = document.getElementById("expiry-alert-text");
-const adminLink = document.getElementById("admin-link");
-const logoutBtn = document.getElementById("logout-btn");
 
 const state = {
-  token: "",
-  authType: "",
-  member: null,
   decks: [],
   noteCount: 0,
   query: "",
@@ -73,37 +52,12 @@ function formatDateTime(iso) {
   }).format(new Date(iso));
 }
 
-function showLoginError(msg) {
-  loginMessage.textContent = msg;
-  loginMessage.hidden = false;
-}
-
-function clearLoginError() {
-  loginMessage.hidden = true;
-  loginMessage.textContent = "";
-}
-
-async function getActiveBearer() {
-  if (state.authType === "supabase_auth") {
-    const { data: { session } } = await sb.auth.getSession();
-    if (session?.access_token) {
-      state.token = session.access_token;
-      return session.access_token;
-    }
-  }
-  return state.token;
-}
-
-async function api(action, payload = {}, explicitToken = null) {
-  const token = explicitToken ?? (await getActiveBearer());
+async function api(action, payload = {}) {
   const res = await fetch(API_URL, {
     method: "POST",
     cache: "no-store",
     credentials: "omit",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...payload, action }),
   });
   if (!res.ok) {
@@ -113,110 +67,6 @@ async function api(action, payload = {}, explicitToken = null) {
   }
   return res.json();
 }
-
-function updateValidityUI(member) {
-  if (!member) return;
-  adminLink.hidden = member.role !== "admin";
-  if (member.auth_type === "supabase_auth") {
-    validityEl.textContent = `帳號登入：${member.label}（${member.email} · ${member.role === "admin" ? "系統管理者" : "授權成員"}）`;
-    expiryAlert.hidden = true;
-    return;
-  }
-  const days = member.days_remaining ?? 0;
-  validityEl.textContent = `團隊金鑰：${member.label} ｜ 到期（台北）：${formatDateTime(member.expires_at)}（剩餘 ${days} 天）`;
-  if (days <= 14) {
-    expiryAlertText.textContent = `⚠ 提醒：您的團隊金鑰將於 ${days} 天後到期（${formatDateTime(member.expires_at)}），請管理者至帳號管理平台換發。`;
-    expiryAlert.hidden = false;
-  } else {
-    expiryAlert.hidden = true;
-  }
-}
-
-async function completeLogin(token, authType) {
-  const data = await api("bootstrap", {}, token);
-  state.token = token;
-  state.authType = authType;
-  state.member = data.member;
-  state.decks = data.decks || [];
-  state.noteCount = data.note_count || 0;
-  state.deckCache.clear();
-  if (authType === "key_60d") {
-    sessionStorage.setItem("skh_team_key", token);
-  }
-  updateValidityUI(state.member);
-  gate.hidden = true;
-  appEl.hidden = false;
-  clearLoginError();
-  await render();
-}
-
-async function logout(message = "") {
-  if (state.authType === "supabase_auth") {
-    await sb.auth.signOut().catch(() => {});
-  }
-  sessionStorage.removeItem("skh_team_key");
-  state.token = "";
-  state.authType = "";
-  state.member = null;
-  state.decks = [];
-  state.deckCache.clear();
-  document.body.classList.remove("present-mode");
-  appEl.hidden = true;
-  gate.hidden = false;
-  if (message) showLoginError(message);
-}
-
-// Auth tabs
-tabAccount.addEventListener("click", () => {
-  tabAccount.classList.add("active");
-  tabKey.classList.remove("active");
-  loginAccountForm.hidden = false;
-  loginKeyForm.hidden = true;
-  clearLoginError();
-});
-
-tabKey.addEventListener("click", () => {
-  tabKey.classList.add("active");
-  tabAccount.classList.remove("active");
-  loginKeyForm.hidden = false;
-  loginAccountForm.hidden = true;
-  clearLoginError();
-});
-
-loginAccountForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  clearLoginError();
-  const email = document.getElementById("auth-email").value.trim();
-  const password = document.getElementById("auth-password").value;
-  try {
-    const { data, error } = await sb.auth.signInWithPassword({ email, password });
-    if (error || !data.session?.access_token) {
-      showLoginError(error?.message || "登入失敗，請檢查 Email 與密碼。");
-      return;
-    }
-    await completeLogin(data.session.access_token, "supabase_auth");
-  } catch (err) {
-    showLoginError(err.status === 401 ? "此帳號尚未授權存取策略層級知識庫，請洽管理者於帳號管理平台開通。" : "無法連線至驗證伺服器，請稍後再試。");
-    await sb.auth.signOut().catch(() => {});
-  }
-});
-
-loginKeyForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  clearLoginError();
-  const key = document.getElementById("access-key").value.trim();
-  if (!/^skh_[a-f0-9]{64}$/.test(key)) {
-    showLoginError("金鑰格式不正確，請確認為 skh_ 開頭之 60 天團隊金鑰。");
-    return;
-  }
-  try {
-    await completeLogin(key, "key_60d");
-  } catch {
-    showLoginError("團隊金鑰無效、已過期或已撤銷，請洽管理者於帳號管理平台換發。");
-  }
-});
-
-logoutBtn.addEventListener("click", () => logout());
 
 // ================= SEARCH ENGINE =================
 function searchKnowledge(query, pillarFilter) {
@@ -360,6 +210,7 @@ function renderDeck(deck, notes, slideNum) {
   const idx = Math.max(1, Math.min(total, slideNum));
   const slide = deck.slides[idx - 1];
   const slideNotes = notes.filter((n) => Number(n.slide_index) === idx);
+  const savedAuthor = localStorage.getItem("skh_author_name") || "";
 
   screen.innerHTML = `
     <div class="deck-header">
@@ -437,7 +288,8 @@ function renderDeck(deck, notes, slideNum) {
       <aside class="side-panel">
         <h3>📝 本頁團隊備忘（Supabase 同步）</h3>
         <form id="note-form" class="note-form">
-          <select id="note-category" class="select-input">
+          <input id="note-author" class="search-input" type="text" placeholder="您的姓名／職稱（選填，預設：團隊成員）" value="${escapeHtml(savedAuthor)}" style="padding:8px 11px;font-size:13px;" />
+          <select id="note-category" class="select-input" style="padding:8px 11px;font-size:13px;">
             <option value="decision">決策記錄</option>
             <option value="action">行動項（Next Action）</option>
             <option value="feedback">團隊回饋</option>
@@ -452,9 +304,7 @@ function renderDeck(deck, notes, slideNum) {
             <div class="note-item">
               <div class="note-item-head">
                 <span class="badge teal">${escapeHtml(NOTE_LABELS[n.category] || n.category)}</span>
-                ${state.member?.role === "admin" || n.author_email?.toLowerCase() === state.member?.email?.toLowerCase()
-                  ? `<button type="button" class="btn sm" data-del-note="${n.id}" style="padding:2px 7px;font-size:11px;">刪除</button>`
-                  : ""}
+                <button type="button" class="btn sm" data-del-note="${n.id}" style="padding:2px 7px;font-size:11px;">刪除</button>
               </div>
               <div>${escapeHtml(n.body)}</div>
               <div class="note-meta">${escapeHtml(n.author_label)} · ${formatDateTime(n.created_at)}</div>
@@ -487,10 +337,12 @@ function renderDeck(deck, notes, slideNum) {
 
   document.getElementById("note-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const authorLabel = document.getElementById("note-author").value.trim() || "團隊成員";
+    localStorage.setItem("skh_author_name", authorLabel);
     const category = document.getElementById("note-category").value;
     const body = document.getElementById("note-body").value.trim();
     if (!body) return;
-    const { note } = await api("add_note", { deck_id: deck.id, slide_index: idx, category, body });
+    const { note } = await api("add_note", { deck_id: deck.id, slide_index: idx, category, body, author_label: authorLabel });
     notes.unshift(note);
     state.noteCount += 1;
     renderDeck(deck, notes, idx);
@@ -547,7 +399,7 @@ async function renderAllNotes(ticket) {
 
 // ================= ROUTER =================
 async function render() {
-  if (!state.token) return;
+  if (!state.decks.length) return;
   const ticket = ++navTicket;
   const hash = location.hash.slice(1) || "home";
 
@@ -578,18 +430,14 @@ async function render() {
     }
   } catch (err) {
     if (ticket !== navTicket) return;
-    if (err.status === 401) {
-      await logout("登入憑證已失效，請重新驗證。");
-    } else {
-      screen.innerHTML = `<div class="empty-box">載入發生錯誤（${escapeHtml(err.message)}），請重新整理或稍後再試。</div>`;
-    }
+    screen.innerHTML = `<div class="empty-box">載入發生錯誤（${escapeHtml(err.message)}），請重新整理或稍後再試。</div>`;
   }
 }
 
 window.addEventListener("hashchange", render);
 
 document.addEventListener("keydown", (e) => {
-  if (!state.token || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === "Escape" && state.presentMode) {
     state.presentMode = false;
     document.body.classList.remove("present-mode");
@@ -613,23 +461,14 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Auto-restore session
+// Direct bootstrap without login gate
 (async () => {
-  const { data: { session } } = await sb.auth.getSession();
-  if (session?.access_token) {
-    try {
-      await completeLogin(session.access_token, "supabase_auth");
-      return;
-    } catch {
-      await sb.auth.signOut().catch(() => {});
-    }
-  }
-  const savedKey = sessionStorage.getItem("skh_team_key");
-  if (savedKey) {
-    try {
-      await completeLogin(savedKey, "key_60d");
-    } catch {
-      sessionStorage.removeItem("skh_team_key");
-    }
+  try {
+    const data = await api("bootstrap");
+    state.decks = data.decks || [];
+    state.noteCount = data.note_count || 0;
+    await render();
+  } catch (err) {
+    screen.innerHTML = `<div class="empty-box">無法連線至 Supabase 資料庫（${escapeHtml(err.message)}），請稍後重新整理。</div>`;
   }
 })();

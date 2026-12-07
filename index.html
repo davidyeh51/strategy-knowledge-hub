@@ -8,66 +8,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=1" />
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="stylesheet" href="./style.css?v=2" />
 </head>
 <body>
-  <!-- ================= AUTH GATE ================= -->
-  <section id="gate" class="gate">
-    <div class="gate-card">
-      <div class="gate-brand">
-        <span class="brand-badge">ACMEPOINT STRATEGY HUB</span>
-        <h1>進能服・策略層級知識庫</h1>
-        <p class="gate-sub">1.0 磐石 × 飛輪｜1.1 經營環境｜1.2 五年計畫｜1.3 合作夥伴｜1.4 研討展覽</p>
-      </div>
-
-      <div class="gate-security-note">
-        <strong>🔒 資安保護模式已啟用</strong>：本知識庫採 GitHub Pages 純前端 ＋ Supabase Auth／RLS 與 Edge Function 驗證，未登入前不載入任何公司策略內容。
-      </div>
-
-      <div class="auth-tabs" role="tablist">
-        <button id="tab-account" type="button" class="auth-tab active" role="tab" aria-selected="true">帳號密碼登入（Supabase）</button>
-        <button id="tab-key" type="button" class="auth-tab" role="tab" aria-selected="false">團隊金鑰登入（60 天）</button>
-      </div>
-
-      <form id="login-account" class="auth-form">
-        <label>
-          <span>公司／授權 Email</span>
-          <input id="auth-email" type="email" autocomplete="username" placeholder="name@acmepointes.com" required />
-        </label>
-        <label>
-          <span>密碼</span>
-          <input id="auth-password" type="password" autocomplete="current-password" placeholder="請輸入 Supabase Auth 密碼" required />
-        </label>
-        <button type="submit" class="btn primary full">驗證並進入策略知識庫 →</button>
-      </form>
-
-      <form id="login-key" class="auth-form" hidden>
-        <label>
-          <span>團隊閱讀金鑰（skh_ 開頭，由帳號管理平台核發）</span>
-          <input id="access-key" type="password" autocomplete="off" placeholder="skh_..." required />
-        </label>
-        <button type="submit" class="btn primary full">以團隊金鑰解鎖 →</button>
-      </form>
-
-      <p id="login-message" class="login-message" role="alert" hidden></p>
-
-      <div class="gate-footer">
-        <span>權限由單一帳號管理平台統一控管</span>
-        <a href="https://davidyeh51.github.io/account-admin/" target="_blank" rel="noopener">前往帳號管理平台 ↗</a>
-      </div>
-    </div>
-  </section>
-
-  <!-- ================= APP SHELL ================= -->
-  <div id="app" class="app-shell" hidden>
+  <div id="app" class="app-shell">
     <header class="topbar">
       <div class="topbar-inner">
         <a href="#home" class="logo">
           <span class="logo-mark">1.X</span>
           <span class="logo-text">
             <strong>策略層級知識庫</strong>
-            <small>MCKINSEY 10-MIN DECKS · SUPABASE SECURED</small>
+            <small>MCKINSEY 10-MIN DECKS · SUPABASE SYNC</small>
           </span>
         </a>
 
@@ -82,33 +33,30 @@
         </nav>
 
         <div class="topbar-actions">
-          <a id="admin-link" class="btn ghost sm" href="https://davidyeh51.github.io/account-admin/" target="_blank" rel="noopener" hidden>帳號管理 ↗</a>
-          <button id="logout-btn" type="button" class="btn ghost sm">登出</button>
+          <a class="btn ghost sm" href="https://davidyeh51.github.io/account-admin/" target="_blank" rel="noopener">帳號管理 ↗</a>
         </div>
       </div>
 
       <div class="status-strip">
         <div class="status-strip-inner">
-          <span id="validity">單一帳號管理平台整合</span>
+          <span>直接閱讀模式（已整合 Supabase 資料庫與團隊備忘）</span>
           <span class="shortcut-hint">簡報快捷鍵：<code>←</code> <code>→</code> 換頁 · <code>N</code> 講稿 · <code>F</code> 全螢幕簡報</span>
         </div>
       </div>
-
-      <div id="expiry-alert" class="expiry-alert" hidden>
-        <span id="expiry-alert-text"></span>
-      </div>
     </header>
 
-    <main id="screen" class="main-container" tabindex="-1"></main>
+    <main id="screen" class="main-container" tabindex="-1">
+      <div class="empty-box">正在載入進能服策略層級知識庫…</div>
+    </main>
 
     <footer class="footer">
       <div class="footer-inner">
         <span>進能服策略層級知識庫（資料同步自 Notion 1.0–1.4 · 麥肯錫金字塔架構）</span>
-        <span>權限控管：Supabase Auth + RLS + <a href="https://davidyeh51.github.io/account-admin/" target="_blank" rel="noopener">Account Admin</a></span>
+        <span>後端資料同步：Supabase · <a href="https://davidyeh51.github.io/account-admin/" target="_blank" rel="noopener">Account Admin</a></span>
       </div>
     </footer>
   </div>
 
-  <script type="module" src="./app.js?v=1"></script>
+  <script type="module" src="./app.js?v=2"></script>
 </body>
 </html>
