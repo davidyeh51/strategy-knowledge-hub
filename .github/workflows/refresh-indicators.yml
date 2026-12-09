@@ -1,0 +1,19 @@
+name: Refresh data.gov.tw Leading Indicators
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # 每月 5 日台北時間 09:00 自動重新抓取 data.gov.tw 最新數據
+    - cron: '0 1 5 * *'
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Supabase Edge Function refresh_indicators
+        run: |
+          curl -fsSL -X POST "https://cowljafosekwvxithwjd.supabase.co/functions/v1/strategy-knowledge-hub" \
+            -H "Content-Type: application/json" \
+            -d '{"action":"refresh_indicators"}' | head -c 500

@@ -272,6 +272,40 @@ function renderDeck(deck, notes, slideNum) {
           </div>
         ` : ""}
 
+        ${slide.indicators?.length ? `
+          <section class="indicators-section">
+            <div class="indicators-toolbar">
+              <div>
+                <strong>📊 data.gov.tw 官方公開數據儀表板（四項指標：圖＋表）</strong><br />
+                <span style="font-size:11.5px;color:#3B82F6;">${escapeHtml(slide.indicators_meta?.summary || "已同步政府資料開放平臺")}</span>
+              </div>
+              <button id="refresh-indicators-btn" type="button" class="btn teal sm">🔄 重新抓取 data.gov.tw 最新數據</button>
+            </div>
+            ${slide.indicators.map((ind) => `
+              <div class="indicator-card">
+                <div class="indicator-head">
+                  <div>
+                    <h3>${escapeHtml(ind.title)}</h3>
+                    <div style="font-size:11.5px;color:#64748B;margin-top:2px;">${escapeHtml(ind.dataset_name)}</div>
+                  </div>
+                  <a class="badge" href="${escapeHtml(ind.source_url)}" target="_blank" rel="noopener">${escapeHtml(ind.dataset_nid)} ↗</a>
+                </div>
+                <div class="svg-wrap">${ind.svg}</div>
+                <div class="data-table-wrap">
+                  <table class="data-table">
+                    <thead><tr>${ind.table.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead>
+                    <tbody>
+                      ${ind.table.rows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`).join("")}
+                    </tbody>
+                  </table>
+                </div>
+                <p class="indicator-takeaway"><strong>策略判讀：</strong>${escapeHtml(ind.takeaway)}</p>
+                ${ind.gap_note ? `<p class="indicator-gap">${escapeHtml(ind.gap_note)}</p>` : ""}
+              </div>
+            `).join("")}
+          </section>
+        ` : ""}
+
         <div id="speaker-notes" class="speaker-notes" ${state.notesOpen ? "" : "hidden"}>
           <strong>🎙️ 10 分鐘口頭簡報講稿備忘：</strong>${escapeHtml(slide.notes)}
         </div>
@@ -334,6 +368,25 @@ function renderDeck(deck, notes, slideNum) {
     document.body.classList.toggle("present-mode", state.presentMode);
   });
   document.getElementById("print-btn").addEventListener("click", () => window.print());
+
+  const refreshBtn = document.getElementById("refresh-indicators-btn");
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", async () => {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "⏳ 正在即時抓取 data.gov.tw…";
+      try {
+        const res = await api("refresh_indicators");
+        if (res.deck) {
+          state.deckCache.set("1-1-business-env", { deck: res.deck, notes });
+          renderDeck(res.deck, notes, idx);
+        }
+      } catch (err) {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = "⚠ 抓取失敗，點擊重試";
+        console.error(err);
+      }
+    });
+  }
 
   document.getElementById("note-form").addEventListener("submit", async (e) => {
     e.preventDefault();
