@@ -145,6 +145,26 @@ a:hover { text-decoration: underline; }
 .btn.sm { padding: 6px 11px; font-size: 12px; }
 .btn.full { width: 100%; padding: 12px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-google {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 13px 18px;
+  border-radius: 12px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #0F172A;
+  font-size: 15px;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  transition: all 0.15s ease;
+}
+.btn-google:hover { background: #F8FAFC; border-color: #94A3B8; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12); }
+.btn-google:disabled { opacity: 0.6; cursor: wait; }
 
 /* ================= TOPBAR ================= */
 .topbar { position: sticky; top: 0; z-index: 40; background: var(--navy); color: #FFFFFF; box-shadow: 0 4px 16px rgba(11,31,58,0.18); }

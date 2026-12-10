@@ -1,6 +1,8 @@
-// 進能服策略層級知識庫前端邏輯（免登入直接閱讀模式 · 串接 Supabase Edge Function）
+// 進能服策略層級知識庫前端邏輯
+// 資安架構：Google OAuth (Supabase Auth) + Edge Function JWT 驗證 + 管理者/使用者權限分級
 
 const SUPABASE_URL = "https://cowljafosekwvxithwjd.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNvd2xqYWZvc2Vrd3Z4aXRod2pkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NTYzODcsImV4cCI6MjA5NDIzMjM4N30.c8YXP7EXDeTOw-mJEmnYZ_DJeZv6Qt6HVDzEf8J2K_I";
 const API_URL = `${SUPABASE_URL}/functions/v1/strategy-knowledge-hub`;
 
 const HOT_KEYWORDS = [
@@ -14,10 +16,24 @@ const NOTE_LABELS = {
   question: "待討論問題",
 };
 
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+});
+
+const gate = document.getElementById("gate");
+const appEl = document.getElementById("app");
 const screen = document.getElementById("screen");
 const nav = document.getElementById("nav");
+const googleBtn = document.getElementById("google-login-btn");
+const loginMessage = document.getElementById("login-message");
+const validityEl = document.getElementById("validity");
+const adminLink = document.getElementById("admin-link");
+const membersNav = document.getElementById("members-nav");
+const logoutBtn = document.getElementById("logout-btn");
 
 const state = {
+  token: "",
+  member: null,
   decks: [],
   noteCount: 0,
   query: "",
@@ -52,21 +68,103 @@ function formatDateTime(iso) {
   }).format(new Date(iso));
 }
 
-async function api(action, payload = {}) {
+function showLoginError(msg) {
+  loginMessage.textContent = msg;
+  loginMessage.hidden = false;
+}
+
+function clearLoginError() {
+  loginMessage.hidden = true;
+  loginMessage.textContent = "";
+}
+
+async function getBearer() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (session?.access_token) {
+    state.token = session.access_token;
+    return session.access_token;
+  }
+  return state.token;
+}
+
+async function api(action, payload = {}, explicitToken = null) {
+  const token = explicitToken ?? (await getBearer());
   const res = await fetch(API_URL, {
     method: "POST",
     cache: "no-store",
     credentials: "omit",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
     body: JSON.stringify({ ...payload, action }),
   });
   if (!res.ok) {
-    const err = new Error(`HTTP ${res.status}`);
+    let errCode = `HTTP ${res.status}`;
+    try { const j = await res.json(); if (j?.error) errCode = j.error; } catch {}
+    const err = new Error(errCode);
     err.status = res.status;
     throw err;
   }
   return res.json();
 }
+
+async function completeLogin(token) {
+  const data = await api("bootstrap", {}, token);
+  state.token = token;
+  state.member = data.member;
+  state.decks = data.decks || [];
+  state.noteCount = data.note_count || 0;
+  state.deckCache.clear();
+
+  const isAdmin = state.member?.role === "admin";
+  adminLink.hidden = !isAdmin;
+  membersNav.hidden = !isAdmin;
+  validityEl.textContent = `Google 帳號：${state.member.label}（${state.member.email} · ${isAdmin ? "🔑 管理者" : "👤 使用者"}）`;
+
+  gate.hidden = true;
+  appEl.hidden = false;
+  clearLoginError();
+
+  // Clean OAuth hash tokens from URL if present
+  if (location.hash.includes("access_token=")) {
+    history.replaceState(null, "", location.pathname + "#home");
+  }
+  await render();
+}
+
+async function logout(message = "") {
+  await sb.auth.signOut().catch(() => {});
+  state.token = "";
+  state.member = null;
+  state.decks = [];
+  state.deckCache.clear();
+  document.body.classList.remove("present-mode");
+  appEl.hidden = true;
+  gate.hidden = false;
+  if (message) showLoginError(message);
+}
+
+googleBtn.addEventListener("click", async () => {
+  clearLoginError();
+  googleBtn.disabled = true;
+  try {
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const { error } = await sb.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo, queryParams: { prompt: "select_account" } },
+    });
+    if (error) {
+      showLoginError(`Google 登入啟動失敗：${error.message}`);
+      googleBtn.disabled = false;
+    }
+  } catch (err) {
+    showLoginError(`無法啟動 Google 登入：${err.message}`);
+    googleBtn.disabled = false;
+  }
+});
+
+logoutBtn.addEventListener("click", () => logout());
 
 // ================= SEARCH ENGINE =================
 function searchKnowledge(query, pillarFilter) {
@@ -210,7 +308,7 @@ function renderDeck(deck, notes, slideNum) {
   const idx = Math.max(1, Math.min(total, slideNum));
   const slide = deck.slides[idx - 1];
   const slideNotes = notes.filter((n) => Number(n.slide_index) === idx);
-  const savedAuthor = localStorage.getItem("skh_author_name") || "";
+  const isAdmin = state.member?.role === "admin";
 
   screen.innerHTML = `
     <div class="deck-header">
@@ -279,7 +377,7 @@ function renderDeck(deck, notes, slideNum) {
                 <strong>📊 data.gov.tw 官方公開數據儀表板（四項指標：圖＋表）</strong><br />
                 <span style="font-size:11.5px;color:#3B82F6;">${escapeHtml(slide.indicators_meta?.summary || "已同步政府資料開放平臺")}</span>
               </div>
-              <button id="refresh-indicators-btn" type="button" class="btn teal sm">🔄 重新抓取 data.gov.tw 最新數據</button>
+              ${isAdmin ? `<button id="refresh-indicators-btn" type="button" class="btn teal sm">🔄 重新抓取 data.gov.tw 最新數據</button>` : `<span class="badge">由管理者定期同步</span>`}
             </div>
             ${slide.indicators.map((ind) => `
               <div class="indicator-card">
@@ -322,7 +420,7 @@ function renderDeck(deck, notes, slideNum) {
       <aside class="side-panel">
         <h3>📝 本頁團隊備忘（Supabase 同步）</h3>
         <form id="note-form" class="note-form">
-          <input id="note-author" class="search-input" type="text" placeholder="您的姓名／職稱（選填，預設：團隊成員）" value="${escapeHtml(savedAuthor)}" style="padding:8px 11px;font-size:13px;" />
+          <div style="font-size:12px;color:#475569;">以 <strong>${escapeHtml(state.member.label)}</strong> 身分留言</div>
           <select id="note-category" class="select-input" style="padding:8px 11px;font-size:13px;">
             <option value="decision">決策記錄</option>
             <option value="action">行動項（Next Action）</option>
@@ -338,7 +436,9 @@ function renderDeck(deck, notes, slideNum) {
             <div class="note-item">
               <div class="note-item-head">
                 <span class="badge teal">${escapeHtml(NOTE_LABELS[n.category] || n.category)}</span>
-                <button type="button" class="btn sm" data-del-note="${n.id}" style="padding:2px 7px;font-size:11px;">刪除</button>
+                ${isAdmin || n.author_email?.toLowerCase() === state.member?.email?.toLowerCase()
+                  ? `<button type="button" class="btn sm" data-del-note="${n.id}" style="padding:2px 7px;font-size:11px;">刪除</button>`
+                  : ""}
               </div>
               <div>${escapeHtml(n.body)}</div>
               <div class="note-meta">${escapeHtml(n.author_label)} · ${formatDateTime(n.created_at)}</div>
@@ -390,12 +490,10 @@ function renderDeck(deck, notes, slideNum) {
 
   document.getElementById("note-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const authorLabel = document.getElementById("note-author").value.trim() || "團隊成員";
-    localStorage.setItem("skh_author_name", authorLabel);
     const category = document.getElementById("note-category").value;
     const body = document.getElementById("note-body").value.trim();
     if (!body) return;
-    const { note } = await api("add_note", { deck_id: deck.id, slide_index: idx, category, body, author_label: authorLabel });
+    const { note } = await api("add_note", { deck_id: deck.id, slide_index: idx, category, body });
     notes.unshift(note);
     state.noteCount += 1;
     renderDeck(deck, notes, idx);
@@ -450,9 +548,75 @@ async function renderAllNotes(ticket) {
   `;
 }
 
+async function renderMembers(ticket) {
+  if (state.member?.role !== "admin") {
+    screen.innerHTML = `<div class="empty-box">此頁面僅限管理者檢視。</div>`;
+    return;
+  }
+  screen.innerHTML = `<div class="empty-box">正在載入已登入 Google 成員清單…</div>`;
+  const { members } = await api("list_members");
+  if (ticket !== navTicket) return;
+
+  screen.innerHTML = `
+    <div class="deck-header">
+      <div>
+        <div style="font-size:12px;font-weight:800;color:#0D9488;">ADMIN ACCESS CONTROL · SUPABASE PORTAL_MEMBERS</div>
+        <h1>成員權限管理（共 ${members.length} 位）</h1>
+      </div>
+      <div class="deck-controls">
+        <a class="btn sm" href="#home">← 返回知識庫</a>
+        <a class="btn teal sm" href="https://davidyeh51.github.io/account-admin/" target="_blank" rel="noopener">開啟帳號管理總平台 ↗</a>
+      </div>
+    </div>
+    <div class="indicator-card">
+      <p style="margin:0;font-size:13px;color:#475569;">所有透過 Google 帳號登入本知識庫的成員皆會自動記錄於此（預設身分為「使用者」）。您可隨時點擊「停用」立即撤銷任何非管理者帳號的存取權限。</p>
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>顯示名稱</th>
+              <th>Google Email</th>
+              <th>角色</th>
+              <th>狀態</th>
+              <th>最近使用時間</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${members.map((m) => `
+              <tr>
+                <td><strong>${escapeHtml(m.display_name || "—")}</strong></td>
+                <td>${escapeHtml(m.email)}</td>
+                <td><span class="badge ${m.role === "admin" ? "amber" : "teal"}">${m.role === "admin" ? "🔑 管理者" : "👤 使用者"}</span></td>
+                <td>${m.active ? `<span style="color:#0F766E;font-weight:700;">● 啟用中</span>` : `<span style="color:#DC2626;font-weight:700;">✕ 已停用</span>`}</td>
+                <td>${formatDateTime(m.last_used_at)}</td>
+                <td>
+                  ${m.role === "admin"
+                    ? `<span style="font-size:12px;color:#94A3B8;">管理者不可停用</span>`
+                    : `<button type="button" class="btn sm" data-toggle-member="${m.id}" data-next-active="${m.active ? "false" : "true"}">${m.active ? "停用權限" : "恢復啟用"}</button>`}
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  screen.querySelectorAll("[data-toggle-member]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.toggleMember;
+      const active = btn.dataset.nextActive === "true";
+      btn.disabled = true;
+      await api("toggle_member", { id, active });
+      await renderMembers(ticket);
+    });
+  });
+}
+
 // ================= ROUTER =================
 async function render() {
-  if (!state.decks.length) return;
+  if (!state.token) return;
   const ticket = ++navTicket;
   const hash = location.hash.slice(1) || "home";
 
@@ -460,6 +624,7 @@ async function render() {
     const r = a.dataset.route;
     const isActive = (r === "home" && (hash === "home" || hash === ""))
       || (r === "notes" && hash === "notes")
+      || (r === "members" && hash === "members")
       || (hash.startsWith(`deck/${r.replace(".", "-")}`));
     if (isActive) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -468,6 +633,8 @@ async function render() {
   try {
     if (hash === "notes") {
       await renderAllNotes(ticket);
+    } else if (hash === "members") {
+      await renderMembers(ticket);
     } else if (hash.startsWith("deck/")) {
       const m = hash.match(/^deck\/([a-z0-9-]+)(?:\/(\d+))?$/);
       if (m) {
@@ -483,14 +650,20 @@ async function render() {
     }
   } catch (err) {
     if (ticket !== navTicket) return;
-    screen.innerHTML = `<div class="empty-box">載入發生錯誤（${escapeHtml(err.message)}），請重新整理或稍後再試。</div>`;
+    if (err.status === 401) {
+      await logout("Google 登入憑證已過期，請重新登入。");
+    } else if (err.status === 403) {
+      await logout("您的帳號已被管理者停用存取權限，請聯繫系統管理者。");
+    } else {
+      screen.innerHTML = `<div class="empty-box">載入發生錯誤（${escapeHtml(err.message)}），請重新整理或稍後再試。</div>`;
+    }
   }
 }
 
 window.addEventListener("hashchange", render);
 
 document.addEventListener("keydown", (e) => {
-  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (!state.token || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === "Escape" && state.presentMode) {
     state.presentMode = false;
     document.body.classList.remove("present-mode");
@@ -514,14 +687,25 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Direct bootstrap without login gate
+// Listen for Supabase Auth state changes (including OAuth callback)
+sb.auth.onAuthStateChange(async (event, session) => {
+  if (session?.access_token && !state.token) {
+    try {
+      await completeLogin(session.access_token);
+    } catch (err) {
+      await logout(err.status === 403 ? "您的帳號已被管理者停用存取權限。" : "驗證失敗，請重新以 Google 帳號登入。");
+    }
+  }
+});
+
+// Initial session check
 (async () => {
-  try {
-    const data = await api("bootstrap");
-    state.decks = data.decks || [];
-    state.noteCount = data.note_count || 0;
-    await render();
-  } catch (err) {
-    screen.innerHTML = `<div class="empty-box">無法連線至 Supabase 資料庫（${escapeHtml(err.message)}），請稍後重新整理。</div>`;
+  const { data: { session } } = await sb.auth.getSession();
+  if (session?.access_token && !state.token) {
+    try {
+      await completeLogin(session.access_token);
+    } catch (err) {
+      await logout(err.status === 403 ? "您的帳號已被管理者停用存取權限。" : "登入狀態已失效，請重新以 Google 帳號登入。");
+    }
   }
 })();
