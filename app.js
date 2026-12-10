@@ -3,7 +3,9 @@
 
 const SUPABASE_URL = "https://cowljafosekwvxithwjd.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNvd2xqYWZvc2Vrd3Z4aXRod2pkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NTYzODcsImV4cCI6MjA5NDIzMjM4N30.c8YXP7EXDeTOw-mJEmnYZ_DJeZv6Qt6HVDzEf8J2K_I";
+const GOOGLE_CLIENT_ID = "383996846126-nnif0oek12u5iat0j61tst9hfsulv2t4.apps.googleusercontent.com";
 const API_URL = `${SUPABASE_URL}/functions/v1/strategy-knowledge-hub`;
+let currentRawNonce = "";
 
 const HOT_KEYWORDS = [
   "磐石", "飛輪", "百億", "B2B", "AI+", "O&M", "台達電", "國泰", "ATMOCE", "90 天", "SNEC", "POXA"
@@ -25,6 +27,7 @@ const appEl = document.getElementById("app");
 const screen = document.getElementById("screen");
 const nav = document.getElementById("nav");
 const googleBtn = document.getElementById("google-login-btn");
+const googleContainer = document.getElementById("google-signin-container");
 const loginMessage = document.getElementById("login-message");
 const validityEl = document.getElementById("validity");
 const adminLink = document.getElementById("admin-link");
@@ -143,25 +146,86 @@ async function logout(message = "") {
   appEl.hidden = true;
   gate.hidden = false;
   if (message) showLoginError(message);
+  initGoogleIdentityButton();
 }
 
-googleBtn.addEventListener("click", async () => {
+async function generateNoncePair() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const rawNonce = btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  const encoded = new TextEncoder().encode(rawNonce);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+  const hashedNonce = Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return { rawNonce, hashedNonce };
+}
+
+async function handleGoogleCredentialResponse(response) {
   clearLoginError();
-  googleBtn.disabled = true;
+  if (!response?.credential) {
+    showLoginError("未取得 Google 登入憑證，請再試一次。");
+    return;
+  }
   try {
-    const redirectTo = `${window.location.origin}${window.location.pathname}`;
-    const { error } = await sb.auth.signInWithOAuth({
+    const { data, error } = await sb.auth.signInWithIdToken({
       provider: "google",
-      options: { redirectTo, queryParams: { prompt: "select_account" } },
+      token: response.credential,
+      nonce: currentRawNonce,
     });
     if (error) {
-      showLoginError(`Google 登入啟動失敗：${error.message}`);
-      googleBtn.disabled = false;
+      showLoginError(`Google 登入驗證失敗：${error.message}`);
+      initGoogleIdentityButton();
+      return;
+    }
+    if (data?.session?.access_token) {
+      await completeLogin(data.session.access_token);
     }
   } catch (err) {
-    showLoginError(`無法啟動 Google 登入：${err.message}`);
-    googleBtn.disabled = false;
+    showLoginError(err.status === 403 ? "您的帳號已被管理者停用存取權限。" : `登入失敗：${err.message}`);
+    initGoogleIdentityButton();
   }
+}
+
+async function initGoogleIdentityButton(attempt = 0) {
+  if (!googleContainer) return;
+  if (!window.google?.accounts?.id) {
+    if (attempt < 30) {
+      setTimeout(() => initGoogleIdentityButton(attempt + 1), 200);
+    } else if (googleBtn) {
+      googleBtn.hidden = false;
+    }
+    return;
+  }
+  if (googleBtn) googleBtn.hidden = true;
+  const { rawNonce, hashedNonce } = await generateNoncePair();
+  currentRawNonce = rawNonce;
+
+  window.google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    callback: handleGoogleCredentialResponse,
+    nonce: hashedNonce,
+    use_fedcm_for_prompt: true,
+  });
+
+  googleContainer.innerHTML = "";
+  window.google.accounts.id.renderButton(googleContainer, {
+    theme: "outline",
+    size: "large",
+    type: "standard",
+    shape: "rectangular",
+    text: "signin_with",
+    width: 340,
+    locale: "zh_TW",
+  });
+}
+
+googleBtn.addEventListener("click", () => {
+  clearLoginError();
+  initGoogleIdentityButton(0);
 });
 
 logoutBtn.addEventListener("click", () => logout());
@@ -704,8 +768,11 @@ sb.auth.onAuthStateChange(async (event, session) => {
   if (session?.access_token && !state.token) {
     try {
       await completeLogin(session.access_token);
+      return;
     } catch (err) {
       await logout(err.status === 403 ? "您的帳號已被管理者停用存取權限。" : "登入狀態已失效，請重新以 Google 帳號登入。");
+      return;
     }
   }
+  initGoogleIdentityButton();
 })();
